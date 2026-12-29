@@ -746,6 +746,9 @@ if [ "$ROOTMODE" = "rw" ] && [ "$(getarg q2_desktop)" != "0" ]; then
       else log "unpacking q2gpu.tar.gz FAILED"; fi
     fi
   fi
+  if [ -f /usr/share/q2vr/floor.py ]; then
+    cp /usr/share/q2vr/floor.py "$NR/usr/share/q2vr/floor.py"
+  fi
   if [ -f /usr/share/q2vr/q2gpucheck ]; then
     cp /usr/share/q2vr/q2gpucheck $NR/usr/bin/q2gpucheck && chmod 755 $NR/usr/bin/q2gpucheck
     cat > $NR/etc/systemd/system/q2-gpucheck.service <<'Q2GPU_UNIT'
@@ -3325,6 +3328,20 @@ if ! pgrep -u $U -x vrcompositor >/dev/null; then
   ( eval "$VRNS" /tmp/q2vr-comp.sh > $LOGD/vrcompositor-stdout.txt 2>&1 & )
 fi
 echo running > $S/state; L "SteamVR running ($([ "$T" = 0 ] && echo 'until stopped: Ctrl+Alt+V, Stop in Steam, or q2vr stop' || echo "for ${T}s"))"
+# Start the floor tab in the same environment as q2vrdash, only once the dashboard exists.
+if [ -f /usr/share/q2vr/floor.py ]; then
+  sed '/^exec \.\/vrserver --keepalive/,$d' /tmp/q2vr-run.sh > /tmp/q2floor-run.sh
+  cat >> /tmp/q2floor-run.sh <<'FLOOR_EOF'
+while [ -e /tmp/q2vr/pid ] && pgrep -x vrserver >/dev/null; do
+  if pgrep -x vrcompositor >/dev/null && pgrep -x vrdashboard >/dev/null && [ -r /run/q2island/tracking.pid ]; then
+    python3 -B /usr/share/q2vr/floor.py
+  fi
+  sleep 3
+done
+FLOOR_EOF
+  chmod 755 /tmp/q2floor-run.sh
+  ( eval "$VRNS" /tmp/q2floor-run.sh > $LOGD/floor.txt 2>&1 & )
+fi
 n=0; while :; do
   sleep 1; n=$((n+1))
   [ -f $S/stop ] && { L "stop requested"; STOPREQ=1; break; }
