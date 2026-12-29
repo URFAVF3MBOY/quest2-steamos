@@ -1,8 +1,8 @@
 #!/bin/sh
 # q2island (desk-251k) - Meta's own tracking on this headset, next to SteamOS.  "q2island live" (default at boot since
 # desk-247) keeps it running and feeds SteamVR; "q2island test" = one 75 s test.
-# Pauses our own camera/IMU trackers (they hold the same hardware), runs the island (q2island-inner) in a private
-# mount namespace, then ALWAYS restarts our trackers.  Results: /var/log/q2/island-test.txt + island_test.bin
+# Pauses our own camera/IMU trackers (they hold the same hardware), runs the island (q2island-inner) in private
+# mount and network namespaces, then ALWAYS restarts our trackers.  Results: /var/log/q2/island-test.txt + island_test.bin
 O=/var/log/q2/island; mkdir -p /var/log/q2; rm -rf $O; mkdir -p $O
 log() { echo "$(date +%T.%3N) $*" | tee -a $O/run.txt; }
 MODE=${1:-test}
@@ -21,15 +21,15 @@ n=0; while [ $n -lt 20 ] && fuser -s /dev/syncboss0 /dev/syncboss_stream0 /dev/v
 if fuser -s /dev/syncboss0 /dev/syncboss_stream0 /dev/video0 /dev/video1 2>/dev/null; then
   log "tracking hardware still in use ($(fuser -v /dev/syncboss0 /dev/video0 2>&1 | tr -s ' ' | tr '\n' '|')) - test skipped"
 else
-  if [ "$MODE" = live ]; then unshare -m --propagation private /bin/bash /usr/bin/q2island-inner live; RC=$?
+  if [ "$MODE" = live ]; then unshare -m -n --propagation private /bin/bash /usr/bin/q2island-inner live; RC=$?
     # desk-251d: Meta's tracker failed while the controllers were listed -> once more without them (head tracking only)
     if [ "$RC" != 0 ] && [ -e /run/q2island-ctl-listed ] && [ ! -e /run/q2island-noctl ]; then
       touch /run/q2island-noctl
       log "Meta's tracker failed with the controllers listed (rc=$RC) - starting it again WITHOUT controllers (head only, until reboot)"
       mkdir -p $O/try1; cp $O/*.log $O/*.txt /var/log/q2/metapose.txt $O/try1/ 2>/dev/null; cp -r $O/snap* $O/try1/ 2>/dev/null; tar -czf /var/log/q2/island_try1.bin -C $O try1 2>/dev/null
-      sleep 2; unshare -m --propagation private /bin/bash /usr/bin/q2island-inner live; RC=$?
+      sleep 2; unshare -m -n --propagation private /bin/bash /usr/bin/q2island-inner live; RC=$?
     fi
-  else timeout 240 unshare -m --propagation private /bin/bash /usr/bin/q2island-inner test; RC=$?; fi
+  else timeout 240 unshare -m -n --propagation private /bin/bash /usr/bin/q2island-inner test; RC=$?; fi
   log "island finished (rc=$RC)"
 fi
 sleep 1
