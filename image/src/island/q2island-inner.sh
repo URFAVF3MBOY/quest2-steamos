@@ -1,9 +1,10 @@
 #!/bin/bash
-# q2island-inner (desk-249) - runs inside a PRIVATE mount namespace (started by q2island via unshare -m).
+# q2island-inner (desk-249) - q2island starts this in private mount and network namespaces (unshare -m -n).
 # Builds an Android root from this headset's own Meta partitions (read-only), blocks every firmware path, starts
 # Meta's service managers + sensors service + tracking service + our stand-ins, watches them for ~75 s, records
 # everything, then stops them all.  Never writes to a stock partition; never runs Meta's init scripts or fw_init.
 set -u
+ip link set lo up || exit 1
 MODE=${1:-test}   # desk-247: "live" = keep Meta's tracker running and feed SteamVR (no time limit); "test" = 75 s test
 R=/run/q2island/root; O=/var/log/q2/island; Q=/usr/share/q2vr/island; RUN=/run/q2island
 log() { echo "$(date +%T.%3N) $*" | tee -a $O/run.txt; }
