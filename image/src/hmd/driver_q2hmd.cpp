@@ -171,6 +171,28 @@ static double g_meta_pos[3], g_meta_vel[3], g_meta_age; static bool g_meta_ok;  
 // desk-251: Meta's controller poses (q2metapose), copied inside the same seqlock: per hand at +256 / +384:
 // u32 'MCTL', u32 counter, f64 time, qw qx qy qz, px py pz, vx vy vz, wx wy wz (world)
 static double g_mctl[2][14]; static bool g_mctl_ok[2];
+// Read calibration on RunFrame, not on the high-frequency pose thread.
+// The island starts each tracking session with a new physical origin.
+static int floor_mm;
+static void poll_floor()
+{
+	int pid = 0, mm = 0;
+	char path[128], buf[16];
+	int fd = open("/run/q2island/tracking.pid", 0);
+	if (fd >= 0) {
+		long n = read(fd, buf, sizeof buf);
+		close(fd);
+		if (n > 0 && n <= 8)
+			for (long i = 0; i < n && buf[i] >= '0' && buf[i] <= '9'; ++i) pid = pid * 10 + buf[i] - '0';
+	}
+	const char *dir = getenv("XDG_RUNTIME_DIR");
+	if (pid && dir && snprintf(path, sizeof path, "%s/q2-floor-%d", dir, pid) < (int)sizeof path) {
+		fd = open(path, 0);
+		if (fd >= 0) { if (read(fd, &mm, sizeof mm) != sizeof mm) mm = 0; close(fd); }
+	}
+	__atomic_store_n(&floor_mm, mm >= -2500 && mm <= 2500 ? mm : 0, __ATOMIC_RELAXED);
+}
+
 static bool read_pose(double o[8])
 {
 	if (!g_pose) {
@@ -212,6 +234,10 @@ static bool read_pose(double o[8])
 				q2ts n; clock_gettime(1 /*CLOCK_MONOTONIC*/, &n);
 				double age = (n.tv_sec + n.tv_nsec * 1e-9) - mt;
 				if (age > -0.1 && age < 0.3) {
+					// Shift the head and both hands together, leaving the source poses untouched.
+					double floor = __atomic_load_n(&floor_mm, __ATOMIC_RELAXED) * 0.001;
+					mp[1] -= floor;
+					for (int h = 0; h < 2; ++h) if (cm[h] == 0x4c54434d) cv[h][6] -= floor;
 					for (int i = 0; i < 3; i++) { g_meta_pos[i] = mp[i]; g_meta_vel[i] = mv[i]; } g_meta_age = age; g_meta_ok = true;
 					for (int h = 0; h < 2; h++) if (cm[h] == 0x4c54434d) { for (int i = 0; i < 14; i++) g_mctl[h][i] = cv[h][i]; g_mctl_ok[h] = true; }
 				}
@@ -1088,7 +1114,7 @@ public:
 		VREvent_t ev;
 		while (g_host->PollNextEvent(&ev, sizeof ev)) {}
 		if (++frames % 900 == 1) Log("q2hmd: RunFrame %d\n", frames);
-		if (frames % 30 == 0 && hmd) { hmd->PollIpd(); hmd->PollHz(); pred_poll(); }
+		if (frames % 30 == 0 && hmd) { hmd->PollIpd(); hmd->PollHz(); pred_poll(); poll_floor(); }
 		// q2vrtest touches /dev/shm/q2ctl-go once vrserver has answered Steam's SetActionManifestPath (fallback: ~90 s)
 		bool go = false;
 		if (!ctl_added && frames % 25 == 0) { int fd = open("/dev/shm/q2ctl-go", 0); if (fd >= 0) { close(fd); go = true; } else if (frames > 1200) go = true; /* desk-217: 90 s -> ~15 s */ }
